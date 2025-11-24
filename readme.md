@@ -221,6 +221,43 @@ whatsapp.setCredentialsDir("my_custom_dir");
 // or : credentials/mycreds
 ```
 
+## Queue System for SQLite Operations
+
+This library now includes a built-in queue system to handle concurrent SQLite operations safely and efficiently. The queue system prevents database locking issues and race conditions when multiple sessions are accessing the database simultaneously.
+
+### Features
+
+- **Write Operations Queue**: Ensures only one write operation executes at a time to prevent SQLite locking
+- **Read Operations Queue**: Allows up to 5 concurrent read operations for better performance
+- **Automatic Queue Management**: All database operations are automatically queued without requiring code changes
+- **Queue Statistics**: Monitor queue performance and pending operations
+
+### Queue Usage Example
+
+```ts
+import { queueManager } from "wa-multi-session";
+
+// Get queue statistics
+const stats = queueManager.getQueueStats();
+console.log('Queue Status:', stats);
+
+// Wait for all operations to complete
+await queueManager.onIdle();
+
+// Pause/resume queues if needed
+queueManager.pauseQueues();
+queueManager.resumeQueues();
+```
+
+### Benefits
+
+- **Prevents Database Corruption**: Eliminates race conditions during concurrent access
+- **Improved Reliability**: Ensures data consistency across multiple sessions
+- **Better Performance**: Optimizes read/write operations for SQLite limitations
+- **Scalability**: Supports high-concurrency environments with multiple users
+
+The queue system works automatically in the background - no changes to existing code are required. All existing functions (`startSession`, `sendTextMessage`, etc.) will automatically benefit from the queue system.
+
 ## Also Visit Headless Whatsapp Gateway API
 
 - [wa-gateway](https://www.github.com/mimamch/wa-gateway)

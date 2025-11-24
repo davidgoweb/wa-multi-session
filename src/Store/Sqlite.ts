@@ -11,6 +11,7 @@ import {
 } from "baileys";
 import { CREDENTIALS } from "../Defaults";
 import fs from "fs/promises";
+import { queueManager } from "./QueueManager";
 
 let db: Database<sqlite3.Database, sqlite3.Statement> | null = null;
 
@@ -47,33 +48,39 @@ export const useSQLiteAuthState = async (
   const database = await getDb();
 
   const writeData = async (id: string, category: string, data: any) => {
-    await database.run(
-      `
-      INSERT OR REPLACE INTO auth_store (id, session_id, category, value)
-      VALUES (?, ?, ?, ?)
-      `,
-      id,
-      sessionId,
-      category,
-      JSON.stringify(data, BufferJSON.replacer)
-    );
+    return queueManager.addWriteOperation(async () => {
+      await database.run(
+        `
+        INSERT OR REPLACE INTO auth_store (id, session_id, category, value)
+        VALUES (?, ?, ?, ?)
+        `,
+        id,
+        sessionId,
+        category,
+        JSON.stringify(data, BufferJSON.replacer)
+      );
+    });
   };
 
   const readData = async (id: string) => {
-    const row = await database.get(
-      `SELECT value FROM auth_store WHERE id = ? AND session_id = ?`,
-      id,
-      sessionId
-    );
-    return row ? JSON.parse(row.value, BufferJSON.reviver) : null;
+    return queueManager.addReadOperation(async () => {
+      const row = await database.get(
+        `SELECT value FROM auth_store WHERE id = ? AND session_id = ?`,
+        id,
+        sessionId
+      );
+      return row ? JSON.parse(row.value, BufferJSON.reviver) : null;
+    });
   };
 
   const removeData = async (id: string) => {
-    await database.run(
-      `DELETE FROM auth_store WHERE id = ? AND session_id = ?`,
-      id,
-      sessionId
-    );
+    return queueManager.addWriteOperation(async () => {
+      await database.run(
+        `DELETE FROM auth_store WHERE id = ? AND session_id = ?`,
+        id,
+        sessionId
+      );
+    });
   };
 
   const creds: AuthenticationCreds =
@@ -95,33 +102,46 @@ export const useSQLiteAuthState = async (
           return data;
         },
         set: async (data) => {
+          // Group all operations and execute them in sequence through queue
+          const operations: Promise<void>[] = [];
+          
           for (const category in data) {
             for (const id in data[category as keyof SignalDataTypeMap]) {
               const value = data[category as keyof SignalDataTypeMap]![id];
               if (value) {
-                await writeData(`${category}-${id}`, category, value);
+                operations.push(writeData(`${category}-${id}`, category, value));
               } else {
-                await removeData(`${category}-${id}`);
+                operations.push(removeData(`${category}-${id}`));
               }
             }
           }
+          
+          // Wait for all operations to complete
+          await Promise.all(operations);
         },
       },
     },
     saveCreds: async () => {
-      await writeData("creds", "credentials", creds);
+      return queueManager.addWriteOperation(async () => {
+        await writeData("creds", "credentials", creds);
+      });
     },
   };
 };
 
 export const getSQLiteSessionIds = async () => {
   const database = await getDb();
-  const sessions = await database.all(
-    "SELECT DISTINCT session_id FROM auth_store"
-  );
-  return (
-    sessions as {
-      session_id: string;
-    }[]
-  ).map((row) => row.session_id);
+  return queueManager.addReadOperation(async () => {
+    const sessions = await database.all(
+      "SELECT DISTINCT session_id FROM auth_store"
+    );
+    return (
+      sessions as {
+        session_id: string;
+      }[]
+    ).map((row) => row.session_id);
+  });
 };
+
+// Export queue manager for external access
+export { queueManager };
